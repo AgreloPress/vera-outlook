@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guardar en VERA</title>
+<!-- Prototipo PRESSTOUR · complemento de Outlook «Guardar en VERA». No guarda nada: lee el remitente del correo abierto, deja copiar los datos y abre VERA. -->
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  :root{--ink:#001B3C;--muted:#5b6b80;--line:#dde3ea;--bg:#f5f7fa;--accent:#0b4f9c;--ok:#1d7a46;--warn:#8a5a00;--warnbg:#fff6e0}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.4 "Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:#fff}
+  header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  header img{width:28px;height:28px}
+  header h1{margin:0;font-size:16px;font-weight:600}
+  header small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+  main{padding:14px 16px}
+  .note{font-size:12px;padding:8px 10px;border-radius:6px;margin:0 0 12px}
+  .note.warn{background:var(--warnbg);color:var(--warn)}
+  .note.info{background:var(--bg);color:var(--muted)}
+  label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+  .row{display:flex;gap:6px}
+  input{flex:1;min-width:0;font:inherit;color:var(--ink);padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff}
+  input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+  .copy{flex:none;width:34px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;display:grid;place-items:center;color:var(--muted)}
+  .copy:hover{border-color:var(--accent);color:var(--accent)}
+  .copy.done{color:var(--ok);border-color:var(--ok)}
+  .copy svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .hint{font-size:12px;color:var(--muted);margin-top:4px}
+  .actions{display:flex;flex-direction:column;gap:8px;margin-top:18px}
+  button.btn{font:inherit;font-weight:600;padding:9px 12px;border-radius:6px;cursor:pointer;border:1px solid var(--ink)}
+  .primary{background:var(--ink);color:#fff}
+  .primary:hover{background:#0a2d5c}
+  .secondary{background:#fff;color:var(--ink)}
+  .secondary:hover{background:var(--bg)}
+  footer{margin:18px 16px 16px;padding-top:12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+  footer b{color:var(--ink);font-weight:600}
+  #toast{position:fixed;left:16px;right:16px;bottom:16px;background:var(--ink);color:#fff;padding:9px 12px;border-radius:6px;font-size:13px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
+  #toast.show{opacity:1;transform:none}
+</style>
+</head>
+<body>
+<header>
+  <img src="icon-64.png" alt="">
+  <div><h1>Guardar en VERA</h1><small>Datos de quien te ha escrito</small></div>
+</header>
+
+<main>
+  <p id="msg" class="note" hidden></p>
+
+  <label for="f-nombre">Nombre</label>
+  <div class="row"><input id="f-nombre" autocomplete="off"><button class="copy" data-copy="f-nombre" title="Copiar nombre" aria-label="Copiar nombre"></button></div>
+
+  <label for="f-apellidos">Apellidos</label>
+  <div class="row"><input id="f-apellidos" autocomplete="off"><button class="copy" data-copy="f-apellidos" title="Copiar apellidos" aria-label="Copiar apellidos"></button></div>
+
+  <label for="f-email">Email</label>
+  <div class="row"><input id="f-email" autocomplete="off"><button class="copy" data-copy="f-email" title="Copiar email" aria-label="Copiar email"></button></div>
+
+  <label for="f-empresa">Empresa (sugerida por el dominio)</label>
+  <div class="row"><input id="f-empresa" autocomplete="off"><button class="copy" data-copy="f-empresa" title="Copiar empresa" aria-label="Copiar empresa"></button></div>
+  <div class="hint" id="h-empresa"></div>
+
+  <div class="actions">
+    <button class="btn primary" id="b-vera" type="button">Abrir VERA</button>
+    <button class="btn secondary" id="b-all" type="button">Copiar todos los datos</button>
+  </div>
+</main>
+
+<footer>
+  <b>Prototipo.</b> No guarda nada en VERA: revisa los datos, ábrelo y busca el email antes de dar de alta el contacto.<br>
+  <b>Pendiente de TAMOE:</b> que el alta de contacto se abra ya rellena y que VERA avise si el email ya existe.
+</footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+  var VERA_URL = 'https://vera.tamoe.io';
+  var GENERICOS = ['gmail.com','googlemail.com','hotmail.com','hotmail.es','outlook.com','outlook.es','live.com','live.es','msn.com','yahoo.com','yahoo.es','icloud.com','me.com','aol.com','gmx.com','gmx.es','protonmail.com','proton.me','telefonica.net','movistar.es'];
+  var SUFIJOS_DOBLES = ['co.uk','com.mx','com.ar','com.br','com.co','com.pe','com.au','co.jp','co.za','com.tr','com.pt','org.uk','gob.es'];
+  var SUBDOMINIOS = ['mail','email','correo','info','es','en','www','reservas','booking','groups','eventos','events','mice'];
+
+  var $ = function(id){ return document.getElementById(id); };
+  var ICON_COPY = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+  var ICON_OK = '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>';
+  document.querySelectorAll('.copy').forEach(function(b){ b.innerHTML = ICON_COPY; });
+
+  function toast(t){ var el=$('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast.t); toast.t=setTimeout(function(){ el.classList.remove('show'); },1800); }
+  function aviso(t, tipo){ var el=$('msg'); if(!t){ el.hidden=true; return; } el.textContent=t; el.className='note '+(tipo||'info'); el.hidden=false; }
+
+  function capital(s){ return s.split(/[-_.]+/).filter(Boolean).map(function(p){ return p.charAt(0).toUpperCase()+p.slice(1); }).join(' '); }
+
+  // «López García, Ana» → Ana / López García · «Ana López García» → Ana / López García
+  function partirNombre(nombre, email){
+    nombre = (nombre||'').replace(/["']/g,'').trim();
+    if(!nombre || nombre.toLowerCase() === (email||'').toLowerCase() || nombre.indexOf('@') > -1) return ['',''];
+    if(nombre.indexOf(',') > -1){ var p = nombre.split(','); return [p.slice(1).join(',').trim(), p[0].trim()]; }
+    var w = nombre.split(/\s+/);
+    return [w[0], w.slice(1).join(' ')];
+  }
+
+  function empresaDesdeDominio(email){
+    var dom = ((email||'').split('@')[1]||'').toLowerCase().trim();
+    if(!dom) return {empresa:'', hint:''};
+    if(dom.indexOf('presstour') > -1) return {empresa:'', hint:'Es una dirección de PRESSTOUR.', interno:true};
+    if(GENERICOS.indexOf(dom) > -1) return {empresa:'', hint:'Correo personal ('+dom+'): no se puede deducir la empresa.'};
+    var partes = dom.split('.');
+    var sufijo = partes.slice(-2).join('.');
+    var corte = SUFIJOS_DOBLES.indexOf(sufijo) > -1 ? 3 : 2;
+    var base = partes.slice(0, partes.length - corte + 1);
+    while(base.length > 1 && SUBDOMINIOS.indexOf(base[0]) > -1) base.shift();
+    return {empresa: capital(base[base.length-1]||''), hint:'Dominio: '+dom+'. Comprueba el nombre real del proveedor en VERA.'};
+  }
+
+  function rellenar(nombre, email, esDemo){
+    var n = partirNombre(nombre, email);
+    var e = empresaDesdeDominio(email);
+    $('f-nombre').value = n[0];
+    $('f-apellidos').value = n[1];
+    $('f-email').value = email || '';
+    $('f-empresa').value = e.empresa;
+    $('h-empresa').textContent = e.hint;
+    if(esDemo) aviso('Abierto fuera de Outlook: se muestran datos de ejemplo.', 'info');
+    else if(!email) aviso('No se ha podido leer el remitente de este correo.', 'warn');
+    else if(e.interno) aviso('El remitente es de PRESSTOUR. Normalmente no se guarda como contacto de proveedor.', 'warn');
+    else aviso('');
+  }
+
+  function leerCorreo(){
+    try{
+      var item = Office.context.mailbox.item;
+      if(!item){ rellenar('', '', false); return; }
+      var de = item.from || item.sender || {};
+      rellenar(de.displayName, de.emailAddress, false);
+    }catch(err){ rellenar('', '', false); }
+  }
+
+  function copiar(texto, btn, msg){
+    var ok = function(){
+      if(btn && btn.classList.contains('copy')){ btn.innerHTML = ICON_OK; btn.classList.add('done'); setTimeout(function(){ btn.innerHTML = ICON_COPY; btn.classList.remove('done'); },1200); }
+      toast(msg || 'Copiado');
+    };
+    var viejo = function(){
+      var ta=document.createElement('textarea'); ta.value=texto; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); ok(); }catch(e){ toast('No se ha podido copiar'); }
+      ta.remove();
+    };
+    if(navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(texto).then(ok, viejo); } else viejo();
+  }
+
+  document.addEventListener('click', function(ev){
+    var b = ev.target.closest('.copy'); if(!b) return;
+    var v = $(b.dataset.copy).value.trim();
+    if(!v){ toast('Campo vacío'); return; }
+    copiar(v, b, 'Copiado: '+v);
+  });
+
+  $('b-all').addEventListener('click', function(ev){
+    var t = ['Nombre: '+$('f-nombre').value.trim(), 'Apellidos: '+$('f-apellidos').value.trim(), 'Email: '+$('f-email').value.trim(), 'Empresa: '+$('f-empresa').value.trim()].join('\n');
+    copiar(t, ev.currentTarget, 'Datos copiados');
+  });
+
+  $('b-vera').addEventListener('click', function(){
+    try{
+      if(window.Office && Office.context && Office.context.requirements && Office.context.requirements.isSetSupported('OpenBrowserWindowApi','1.1')){ Office.context.ui.openBrowserWindow(VERA_URL); return; }
+    }catch(e){}
+    window.open(VERA_URL, '_blank', 'noopener');
+  });
+
+  function arrancar(info){
+    if(info && info.host === Office.HostType.Outlook){
+      leerCorreo();
+      try{ Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, leerCorreo); }catch(e){}
+    } else {
+      rellenar('López García, Ana', 'ana.lopez@melia.com', true);
+    }
+  }
+
+  if(window.Office && Office.onReady){ Office.onReady(arrancar); }
+  else { arrancar(null); }
+})();
+</script>
+</body>
+</html>
