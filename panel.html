@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Guardar en VERA</title>
-<!-- Prototipo PRESSTOUR · complemento de Outlook «Guardar en VERA». No guarda nada: lee el remitente del correo abierto, deja copiar los datos y abre VERA. -->
+<!-- Prototipo PRESSTOUR · complemento de Outlook «Guardar en VERA». No guarda nada: lee el remitente y los teléfonos de su firma, deja copiar los datos y abre el alta de contacto de VERA con los datos en el enlace. -->
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 <style>
   :root{--ink:#001B3C;--muted:#5b6b80;--line:#dde3ea;--bg:#f5f7fa;--accent:#0b4f9c;--ok:#1d7a46;--warn:#8a5a00;--warnbg:#fff6e0}
@@ -61,15 +61,22 @@
   <div class="row"><input id="f-empresa" autocomplete="off"><button class="copy" data-copy="f-empresa" title="Copiar empresa" aria-label="Copiar empresa"></button></div>
   <div class="hint" id="h-empresa"></div>
 
+  <label for="f-tel1">Teléfono principal</label>
+  <div class="row"><input id="f-tel1" autocomplete="off"><button class="copy" data-copy="f-tel1" title="Copiar teléfono principal" aria-label="Copiar teléfono principal"></button></div>
+
+  <label for="f-tel2">Teléfono alternativo</label>
+  <div class="row"><input id="f-tel2" autocomplete="off"><button class="copy" data-copy="f-tel2" title="Copiar teléfono alternativo" aria-label="Copiar teléfono alternativo"></button></div>
+  <div class="hint" id="h-tel"></div>
+
   <div class="actions">
-    <button class="btn primary" id="b-vera" type="button">Abrir VERA</button>
+    <button class="btn primary" id="b-vera" type="button">Abrir alta de contacto en VERA</button>
     <button class="btn secondary" id="b-all" type="button">Copiar todos los datos</button>
   </div>
 </main>
 
 <footer>
-  <b>Prototipo.</b> No guarda nada en VERA: revisa los datos, ábrelo y busca el email antes de dar de alta el contacto.<br>
-  <b>Pendiente de TAMOE:</b> que el alta de contacto se abra ya rellena y que VERA avise si el email ya existe.
+  <b>Prototipo.</b> No guarda nada en VERA: abre el alta de contacto y tú revisas y guardas.<br>
+  <b>Pendiente de TAMOE:</b> que el alta lea los datos que van en el enlace (nombre, apellidos, email y teléfonos). Mientras tanto, el formulario se abre vacío: copia los datos con los botones.
 </footer>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -78,6 +85,12 @@
 (function(){
   'use strict';
   var VERA_URL = 'https://vera.tamoe.io';
+  var VERA_ALTA = VERA_URL + '/contactos/nuevo';
+  // Nombres de los datos en el enlace: propuesta para TAMOE (el alta de VERA aún no los lee).
+  function enlaceAlta(){
+    var p = [['return_to','/contactos'],['nombre',$('f-nombre').value],['apellidos',$('f-apellidos').value],['email',$('f-email').value],['telefono',$('f-tel1').value],['telefono2',$('f-tel2').value]];
+    return VERA_ALTA + '?' + p.filter(function(x){ return x[1] && x[1].trim(); }).map(function(x){ return x[0]+'='+encodeURIComponent(x[1].trim()); }).join('&');
+  }
   var GENERICOS = ['gmail.com','googlemail.com','hotmail.com','hotmail.es','outlook.com','outlook.es','live.com','live.es','msn.com','yahoo.com','yahoo.es','icloud.com','me.com','aol.com','gmx.com','gmx.es','protonmail.com','proton.me','telefonica.net','movistar.es'];
   var SUFIJOS_DOBLES = ['co.uk','com.mx','com.ar','com.br','com.co','com.pe','com.au','co.jp','co.za','com.tr','com.pt','org.uk','gob.es'];
   var SUBDOMINIOS = ['mail','email','correo','info','es','en','www','reservas','booking','groups','eventos','events','mice'];
@@ -128,12 +141,52 @@
     else aviso('');
   }
 
+  // Solo se mira el último mensaje (lo que hay antes del correo citado), donde está la firma de quien escribe.
+  var CORTES = [/^\s*(De|From|Enviado|Sent)\s*:/im, /^-{2,}\s*(Original|Mensaje original)/im, /^_{8,}/m, /^\s*(El|On)\s.{5,120}(escribió|wrote)\s*:/im, /^>/m];
+  function ultimoMensaje(t){
+    var fin = t.length;
+    CORTES.forEach(function(r){ var m = t.match(r); if(m && m.index > 0 && m.index < fin) fin = m.index; });
+    return t.slice(0, fin);
+  }
+  var MOVIL = /(m[oó]vil|mobile|cell|m\s*[:.])/i;
+  var OTRAS = /(fax|iban|cif|nif|vat|ref|c\.?p\.?|reserva|booking|confirmaci)/i;
+  function buscarTelefonos(texto){
+    var zona = ultimoMensaje(texto || ''), vistos = {}, res = [];
+    var re = /(?:\+|00)?\(?\d[\d\s().\-\/]{7,18}\d/g, m;
+    while((m = re.exec(zona))){
+      var orig = m[0].replace(/\s+/g,' ').trim(), dig = orig.replace(/\D/g,'');
+      if(dig.length < 9 || dig.length > 15) continue;
+      if(/^\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(orig)) continue;          // fechas
+      var antes = zona.slice(Math.max(0, m.index - 25), m.index);
+      if(OTRAS.test(antes)) continue;                                          // fax, IBAN, referencias…
+      var clave = dig.slice(-9); if(vistos[clave]) continue; vistos[clave] = 1;
+      res.push({tel: orig, movil: MOVIL.test(antes), etiqueta: /(tel|phone|t\s*[:.]|direct|m[oó]vil|mobile)/i.test(antes)});
+    }
+    res.sort(function(a,b){ return (b.movil - a.movil) || (b.etiqueta - a.etiqueta); });
+    return res.slice(0, 2).map(function(x){ return x.tel; });
+  }
+  function ponerTelefonos(lista, esDemo){
+    $('f-tel1').value = lista[0] || '';
+    $('f-tel2').value = lista[1] || '';
+    $('h-tel').textContent = lista.length ? (esDemo ? 'Teléfonos de ejemplo.' : 'Sacados de la firma del correo. Revísalos antes de guardar.') : 'No se han encontrado teléfonos en el correo.';
+  }
+  function leerTelefonos(item){
+    try{
+      if(!item.body || !item.body.getAsync){ ponerTelefonos([]); return; }
+      item.body.getAsync(Office.CoercionType.Text, function(r){
+        ponerTelefonos(r && r.status === Office.AsyncResultStatus.Succeeded ? buscarTelefonos(r.value) : []);
+      });
+    }catch(e){ ponerTelefonos([]); }
+  }
+
   function leerCorreo(){
     try{
       var item = Office.context.mailbox.item;
       if(!item){ rellenar('', '', false); return; }
       var de = item.from || item.sender || {};
       rellenar(de.displayName, de.emailAddress, false);
+      ponerTelefonos([]); $('h-tel').textContent = 'Buscando teléfonos en la firma…';
+      leerTelefonos(item);
     }catch(err){ rellenar('', '', false); }
   }
 
@@ -158,15 +211,15 @@
   });
 
   $('b-all').addEventListener('click', function(ev){
-    var t = ['Nombre: '+$('f-nombre').value.trim(), 'Apellidos: '+$('f-apellidos').value.trim(), 'Email: '+$('f-email').value.trim(), 'Empresa: '+$('f-empresa').value.trim()].join('\n');
+    var t = ['Nombre: '+$('f-nombre').value.trim(), 'Apellidos: '+$('f-apellidos').value.trim(), 'Email: '+$('f-email').value.trim(), 'Empresa: '+$('f-empresa').value.trim(), 'Teléfono principal: '+$('f-tel1').value.trim(), 'Teléfono alternativo: '+$('f-tel2').value.trim()].join('\n');
     copiar(t, ev.currentTarget, 'Datos copiados');
   });
 
   $('b-vera').addEventListener('click', function(){
     try{
-      if(window.Office && Office.context && Office.context.requirements && Office.context.requirements.isSetSupported('OpenBrowserWindowApi','1.1')){ Office.context.ui.openBrowserWindow(VERA_URL); return; }
+      if(window.Office && Office.context && Office.context.requirements && Office.context.requirements.isSetSupported('OpenBrowserWindowApi','1.1')){ Office.context.ui.openBrowserWindow(enlaceAlta()); return; }
     }catch(e){}
-    window.open(VERA_URL, '_blank', 'noopener');
+    window.open(enlaceAlta(), '_blank', 'noopener');
   });
 
   function arrancar(info){
@@ -175,6 +228,7 @@
       try{ Office.context.mailbox.addHandlerAsync(Office.EventType.ItemChanged, leerCorreo); }catch(e){}
     } else {
       rellenar('López García, Ana', 'ana.lopez@melia.com', true);
+      ponerTelefonos(['+34 912 345 678', '+34 612 345 678'], true);
     }
   }
 
